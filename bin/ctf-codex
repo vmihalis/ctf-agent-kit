@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# ctf-codex - launch Codex CLI with the CTF toolchain + MCP servers, scoped to this session.
+#
+# LEAN by default: uses an isolated CODEX_HOME ($CTF_HOME/.codex-home) that loads ONLY the
+# CTF MCP servers (r2, wireshark) - none of your global Codex MCP servers. Keeps the agent's
+# tool surface focused for pwn / rev / crypto / forensics.
+#
+# Usage:
+#   ctf-codex                     # lean, work from the workspace root
+#   ctf-codex challenges/foo      # lean, work in a challenge dir
+#   CTF_FULL=1 ctf-codex          # use your normal ~/.codex (all your global servers) + inject CTF servers
+#
+# Opt-in heavier MCP servers (start the backend FIRST; work in both lean and full mode):
+#   CTF_CYBERCHEF=1 ctf-codex     # CyberChef MCP (needs Docker running)
+#   CTF_GHIDRA=1   ctf-codex      # Ghidra MCP    (start Ghidra "Start MCP Server" on :8089)
+#   CTF_BURP=1     ctf-codex      # Burp MCP      (start Burp + MCP extension on :9876)
+set -uo pipefail
+
+# --- resolve the workspace root (this script lives in $CTF_HOME/bin), following symlinks ---
+SOURCE="${BASH_SOURCE[0]}"
+while [ -h "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+  SOURCE="$(readlink "$SOURCE")"; [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+BIN_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+CTF_HOME="${CTF_HOME:-$(dirname "$BIN_DIR")}"
+
+VENV="$CTF_HOME/.venv"
+GEMBIN="$(ls -d "$HOME"/.gem/ruby/*/bin 2>/dev/null | head -1)"
+JDK21="/opt/homebrew/opt/openjdk@21/bin"
+
+# Toolchain on PATH for the agent's shell + the MCP subprocesses Codex spawns:
+#   venv  -> python with pwntools/z3-solver/pycryptodome/sympy/gmpy2, plus vol, mcp-wireshark
+#   brew  -> r2/radare2/rabin2, binwalk, exiftool, gdb, tshark
+#   gem   -> zsteg
+export PATH="$VENV/bin:${GEMBIN:+$GEMBIN:}/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Working dir: a challenge dir if given, else the workspace root. Ensure AGENTS.md is in cwd.
+if [ "${1:-}" ] && [ -d "${1:-}" ]; then cd "$1"; shift; else cd "$CTF_HOME"; fi
+[ -e AGENTS.md ] || ln -s "$CTF_HOME/AGENTS.md" AGENTS.md 2>/dev/null || true
+
+ARGS=()
+
+if [ "${CTF_FULL:-0}" = "1" ]; then
+  # FULL mode: your normal Codex home (all your globals available); inject the CTF servers on top.
+  ARGS+=( -c 'mcp_servers.r2.command="r2pm"' -c 'mcp_servers.r2.args=["-r","r2mcp"]' )
+  [ -x "$VENV/bin/mcp-wireshark" ] && ARGS+=( -c "mcp_servers.wireshark.command=\"$VENV/bin/mcp-wireshark\"" )
+else
+  # LEAN mode (default): an isolated home that defines ONLY r2 + wireshark and no globals.
+  HOMEDIR="$CTF_HOME/.codex-home"
+  # Generate the isolated config from the template on first run. No secrets live in the repo.
+  if [ ! -f "$HOMEDIR/config.toml" ]; then
+    mkdir -p "$HOMEDIR"
+    sed -e "s|__CTF_HOME__|$CTF_HOME|g" "$CTF_HOME/config/codex-home.config.toml" > "$HOMEDIR/config.toml"
+  fi
+  # Reuse your existing Codex credentials (from `codex login`) so you don't re-auth.
+  # This is a symlink to your own ~/.codex/auth.json; it is never copied into the repo.
+  [ -e "$HOME/.codex/auth.json" ] && [ ! -e "$HOMEDIR/auth.json" ] && \
+    ln -s "$HOME/.codex/auth.json" "$HOMEDIR/auth.json" 2>/dev/null || true
+  export CODEX_HOME="$HOMEDIR"
+fi
+
+# --- opt-in heavier servers (both modes), injected only when their flag is set ---
+if [ "${CTF_CYBERCHEF:-0}" = "1" ]; then
+  ARGS+=( -c 'mcp_servers.cyberchef.command="docker"' \
+          -c 'mcp_servers.cyberchef.args=["run","-i","--rm","--platform","linux/amd64","ghcr.io/doublegate/cyberchef-mcp_v1:latest"]' )
+fi
+if [ "${CTF_GHIDRA:-0}" = "1" ] && [ -f "$CTF_HOME/tools/ghidra-mcp/bridge_mcp_ghidra.py" ]; then
+  export PATH="$JDK21:$PATH"
+  ARGS+=( -c 'mcp_servers.ghidra.command="uv"' \
+          -c "mcp_servers.ghidra.args=[\"run\",\"--script\",\"$CTF_HOME/tools/ghidra-mcp/bridge_mcp_ghidra.py\"]" )
+fi
+if [ "${CTF_BURP:-0}" = "1" ] && [ -f "$CTF_HOME/tools/mcp-proxy-all.jar" ]; then
+  ARGS+=( -c 'mcp_servers.burp.command="java"' \
+          -c "mcp_servers.burp.args=[\"-jar\",\"$CTF_HOME/tools/mcp-proxy-all.jar\",\"--sse-url\",\"http://127.0.0.1:9876\"]" )
+fi
+
+exec codex ${ARGS[@]+"${ARGS[@]}"} "$@"

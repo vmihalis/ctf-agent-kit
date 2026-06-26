@@ -1,0 +1,19 @@
+# --- provisioned by setup.sh (installed, not part of this repo's source) ---
+.venv/
+.codex-home/
+.runtime/
+.agents/
+.claude/skills
+skills-lock.json
+tools/
+
+# --- your working data (and possibly event-supplied challenge files); never publish ---
+challenges/
+challenges-claude/
+scratch/
+
+# --- os / editor / python noise ---
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo

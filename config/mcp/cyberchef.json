@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cyberchef": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--platform", "linux/amd64", "ghcr.io/doublegate/cyberchef-mcp_v1:latest"]
+    }
+  }
+}

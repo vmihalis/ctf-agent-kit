@@ -1,0 +1,19 @@
+# Template for the isolated Codex home used by `ctf-codex` in lean (default) mode.
+# On first run, ctf-codex copies this to .codex-home/config.toml with __CTF_HOME__ filled in.
+# It defines ONLY the CTF MCP servers - none of your global Codex servers load - so the
+# agent's tool surface stays focused on pwn / rev / crypto / forensics.
+# (CTF_FULL=1 ctf-codex skips this and uses your normal ~/.codex instead.)
+model = "gpt-5.5"
+model_reasoning_effort = "xhigh"
+
+# Trust this workspace so Codex does not prompt on launch.
+[projects."__CTF_HOME__"]
+trust_level = "trusted"
+
+# --- always-on CTF MCP servers ---
+[mcp_servers.r2]
+command = "r2pm"
+args = ["-r", "r2mcp"]
+
+[mcp_servers.wireshark]
+command = "__CTF_HOME__/.venv/bin/mcp-wireshark"

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "r2": {
+      "command": "r2pm",
+      "args": ["-r", "r2mcp"]
+    },
+    "wireshark": {
+      "command": "__CTF_HOME__/.venv/bin/mcp-wireshark"
+    }
+  }
+}

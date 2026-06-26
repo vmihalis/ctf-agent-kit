@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# ctf-claude - Claude Code driver for the CTF workspace. Mirror of ctf-codex.
+# Run challenges on Claude in parallel with Codex, or to spread load across both.
+#
+# LEAN by default via --strict-mcp-config: loads ONLY the CTF MCP servers (r2, wireshark),
+# none of your global Claude MCP servers.
+#
+# Usage:
+#   ctf-claude                    # work from the workspace root
+#   ctf-claude challenges/foo     # work in a challenge dir
+#   CTF_CYBERCHEF=1 ctf-claude    # + CyberChef MCP (Docker up)
+#   CTF_GHIDRA=1   ctf-claude     # + Ghidra MCP (server started)
+#   CTF_BURP=1     ctf-claude     # + Burp MCP (extension on :9876)
+set -uo pipefail
+
+# --- resolve the workspace root (this script lives in $CTF_HOME/bin), following symlinks ---
+SOURCE="${BASH_SOURCE[0]}"
+while [ -h "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+  SOURCE="$(readlink "$SOURCE")"; [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+BIN_DIR="$(cd -P "$(dirname "$SOURCE")" >/dev/null 2>&1 && pwd)"
+CTF_HOME="${CTF_HOME:-$(dirname "$BIN_DIR")}"
+
+VENV="$CTF_HOME/.venv"
+GEMBIN="$(ls -d "$HOME"/.gem/ruby/*/bin 2>/dev/null | head -1)"
+JDK21="/opt/homebrew/opt/openjdk@21/bin"
+RUNTIME="$CTF_HOME/.runtime"   # generated, gitignored
+
+export PATH="$VENV/bin:${GEMBIN:+$GEMBIN:}/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Working dir: a challenge dir if given, else the workspace root. Ensure CLAUDE.md is in cwd.
+if [ "${1:-}" ] && [ -d "${1:-}" ]; then cd "$1"; shift; else cd "$CTF_HOME"; fi
+[ -e CLAUDE.md ] || ln -s "$CTF_HOME/AGENTS.md" CLAUDE.md 2>/dev/null || true
+
+# Render MCP config(s) that reference this checkout (absolute paths) into the gitignored runtime dir.
+mkdir -p "$RUNTIME"
+gen() { sed -e "s|__CTF_HOME__|$CTF_HOME|g" "$1" > "$2"; }
+gen "$CTF_HOME/config/claude-mcp.json" "$RUNTIME/claude-mcp.json"
+
+# --strict-mcp-config = ignore ALL your global Claude MCP servers; load only what we pass here.
+CFG=( --strict-mcp-config --mcp-config "$RUNTIME/claude-mcp.json" --add-dir "$CTF_HOME" )
+if [ "${CTF_CYBERCHEF:-0}" = "1" ]; then
+  gen "$CTF_HOME/config/mcp/cyberchef.json" "$RUNTIME/cyberchef.json"; CFG+=( --mcp-config "$RUNTIME/cyberchef.json" )
+fi
+if [ "${CTF_GHIDRA:-0}" = "1" ] && [ -f "$CTF_HOME/tools/ghidra-mcp/bridge_mcp_ghidra.py" ]; then
+  export PATH="$JDK21:$PATH"
+  gen "$CTF_HOME/config/mcp/ghidra.json" "$RUNTIME/ghidra.json"; CFG+=( --mcp-config "$RUNTIME/ghidra.json" )
+fi
+if [ "${CTF_BURP:-0}" = "1" ] && [ -f "$CTF_HOME/tools/mcp-proxy-all.jar" ]; then
+  gen "$CTF_HOME/config/mcp/burp.json" "$RUNTIME/burp.json"; CFG+=( --mcp-config "$RUNTIME/burp.json" )
+fi
+
+exec claude "${CFG[@]}" "$@"

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ghidra": {
+      "command": "uv",
+      "args": ["run", "--script", "__CTF_HOME__/tools/ghidra-mcp/bridge_mcp_ghidra.py"]
+    }
+  }
+}
